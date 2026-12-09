@@ -250,74 +250,39 @@ function factorial(n: number): number {
   return res;
 }
 
-function evaluateRPN(tokens: Token[]): number {
-  const stack: number[] = [];
+type ExprNode =
+  | { kind: 'number'; value: number }
+  | { kind: 'func'; name: string; arg: ExprNode }
+  | { kind: 'postfix'; op: '%' | '!'; arg: ExprNode }
+  | { kind: 'binary'; op: '+' | '-' | '*' | '/' | '^'; left: ExprNode; right: ExprNode };
+
+function buildAST(tokens: Token[]): ExprNode {
+  const stack: ExprNode[] = [];
 
   for (const token of tokens) {
     if (token.type === 'NUMBER') {
-      stack.push(parseFloat(token.value));
+      stack.push({ kind: 'number', value: parseFloat(token.value) });
     } else if (token.type === 'FUNCTION') {
       if (stack.length === 0) throw new Error('Invalid function syntax');
-      const val = stack.pop()!;
-      switch (token.value) {
-        case 'sqrt':
-          if (val < 0) throw new Error('Cannot square root negative');
-          stack.push(Math.sqrt(val));
-          break;
-        case 'sin':
-          stack.push(Math.sin((val * Math.PI) / 180)); // degrees
-          break;
-        case 'cos':
-          stack.push(Math.cos((val * Math.PI) / 180));
-          break;
-        case 'tan':
-          stack.push(Math.tan((val * Math.PI) / 180));
-          break;
-        case 'ln':
-          if (val <= 0) throw new Error('Invalid log');
-          stack.push(Math.log(val));
-          break;
-        case 'log':
-          if (val <= 0) throw new Error('Invalid log');
-          stack.push(Math.log10(val));
-          break;
-        default:
-          throw new Error(`Unknown function: ${token.value}`);
-      }
+      const arg = stack.pop()!;
+      stack.push({ kind: 'func', name: token.value, arg });
     } else if (token.type === 'OPERATOR') {
-      if (token.value === '%') {
-        if (stack.length === 0) throw new Error('Invalid percentage');
-        const val = stack.pop()!;
-        stack.push(val / 100);
-      } else if (token.value === '!') {
-        if (stack.length === 0) throw new Error('Invalid factorial');
-        const val = stack.pop()!;
-        stack.push(factorial(val));
+      if (token.value === '%' || token.value === '!') {
+        if (stack.length === 0) {
+          throw new Error(token.value === '%' ? 'Invalid percentage' : 'Invalid factorial');
+        }
+        const arg = stack.pop()!;
+        stack.push({ kind: 'postfix', op: token.value, arg });
       } else {
         if (stack.length < 2) throw new Error('Invalid syntax');
-        const b = stack.pop()!;
-        const a = stack.pop()!;
-
-        switch (token.value) {
-          case '+':
-            stack.push(a + b);
-            break;
-          case '-':
-            stack.push(a - b);
-            break;
-          case '*':
-            stack.push(a * b);
-            break;
-          case '/':
-            if (b === 0) throw new Error('Cannot divide by 0');
-            stack.push(a / b);
-            break;
-          case '^':
-            stack.push(Math.pow(a, b));
-            break;
-          default:
-            throw new Error(`Unknown operator: ${token.value}`);
-        }
+        const right = stack.pop()!;
+        const left = stack.pop()!;
+        stack.push({
+          kind: 'binary',
+          op: token.value as '+' | '-' | '*' | '/' | '^',
+          left,
+          right,
+        });
       }
     }
   }
@@ -327,6 +292,74 @@ function evaluateRPN(tokens: Token[]): number {
   }
 
   return stack[0];
+}
+
+function evaluateAST(node: ExprNode): number {
+  switch (node.kind) {
+    case 'number':
+      return node.value;
+
+    case 'func': {
+      const val = evaluateAST(node.arg);
+      switch (node.name) {
+        case 'sqrt':
+          if (val < 0) throw new Error('Cannot square root negative');
+          return Math.sqrt(val);
+        case 'sin':
+          return Math.sin((val * Math.PI) / 180); // degrees
+        case 'cos':
+          return Math.cos((val * Math.PI) / 180);
+        case 'tan':
+          return Math.tan((val * Math.PI) / 180);
+        case 'ln':
+          if (val <= 0) throw new Error('Invalid log');
+          return Math.log(val);
+        case 'log':
+          if (val <= 0) throw new Error('Invalid log');
+          return Math.log10(val);
+        default:
+          throw new Error(`Unknown function: ${node.name}`);
+      }
+    }
+
+    case 'postfix': {
+      const val = evaluateAST(node.arg);
+      if (node.op === '%') {
+        return val / 100;
+      }
+      return factorial(val);
+    }
+
+    case 'binary': {
+      const a = evaluateAST(node.left);
+      // In standard calculators, a + b% means a + (a * b / 100) and a - b% means a - (a * b / 100)
+      const b =
+        (node.op === '+' || node.op === '-') &&
+        node.right.kind === 'postfix' &&
+        node.right.op === '%'
+          ? a * (evaluateAST(node.right.arg) / 100)
+          : evaluateAST(node.right);
+
+      switch (node.op) {
+        case '+':
+          return a + b;
+        case '-':
+          return a - b;
+        case '*':
+          return a * b;
+        case '/':
+          if (b === 0) throw new Error('Cannot divide by 0');
+          return a / b;
+        case '^':
+          return Math.pow(a, b);
+      }
+    }
+  }
+}
+
+function evaluateRPN(tokens: Token[]): number {
+  const ast = buildAST(tokens);
+  return evaluateAST(ast);
 }
 
 export function formatResultNumber(num: number): string {
